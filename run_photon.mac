@@ -1,0 +1,52 @@
+# run_photon.mac — DEBUG: fire 100 PURE optical photons at the LAr scintillation
+#                  wavelength (128 nm) and transport them on BOTH the CPU
+#                  (edep-sim) and the GPU (eic-opticks), in ONE run, so the two
+#                  optical-transport implementations can be compared on the
+#                  IDENTICAL input photon population.
+#
+# How the two paths see the SAME photons:
+#   CPU : edep-sim tracks the primary optical photons directly to the SurfaceSD
+#         -> Event.PhotonDetectors (detected), and SimphonyCpuPhotonTracker
+#         records EVERY photon's fate -> CPUPhotonTracks. The full path is in
+#         the Trajectories branch (savePhotonTraj true).
+#   GPU : with EDEP_SIMPHONY_INPUT_PHOTONS=1 the plugin captures these same
+#         primaries and injects them into Opticks as input photons
+#         -> GPUPhotonTracks (all photons + fate) + GPUPhotonSteps (full path)
+#         + GPUPhotonHits (detected). All trees land in one ROOT file.
+#
+#   128 nm  ->  E = hc/lambda = 1239.84 eV / 128 nm = 9.6863 eV
+#
+# Requires environment from setup_env.sh and is launched by `run.sh <N> photon`
+# (which exports EDEP_SIMPHONY_DUAL=1 + EDEP_SIMPHONY_INPUT_PHOTONS=1).
+
+/run/verbose 1
+
+# Save the FULL per-photon trajectory (every step point) on the CPU side. These
+# land in the Trajectories branch of EDepSimEvents.
+/edep/db/set/savePhotonTraj true
+/edep/db/set/saveAllPrimTraj true
+
+/edep/update
+/run/initialize
+
+# Load plugin user-action factories (must come after /run/initialize).
+/edep/actions/loadUserRunAction   $(PLUGIN_LIB) CreateUserRunAction   unspecified
+/edep/actions/loadUserEventAction $(PLUGIN_LIB) CreateUserEventAction unspecified
+/edep/actions/loadUserStepAction  $(PLUGIN_LIB) CreateUserStepAction  unspecified
+# CPU photon-fate recorder (fills CPUPhotonTracks).
+/edep/actions/loadUserTrackAction $(PLUGIN_LIB) CreateUserTrackAction unspecified
+
+# Fixed RNG seed so the run is reproducible.
+/random/setSeeds 12345 67890
+
+# ── Primary generator: 100 isotropic 128 nm optical photons from the centre ──
+/generator/kinematics/set gps
+/generator/add
+
+/gps/particle opticalphoton
+/gps/number 100
+/gps/energy 9.6863 eV
+# Polarisation is required for optical photons (direction randomised below).
+/gps/polarization 1 0 0
+/gps/position 0 0 0 mm
+/gps/ang/type iso

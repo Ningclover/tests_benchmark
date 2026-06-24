@@ -1,0 +1,29 @@
+# run_gpu.mac — edep-sim + eic-opticks GPU plugin (benchmark geom)
+#
+# Optical photons are NOT stacked on the CPU. Instead the plugin's
+# instrumented G4Scintillation/G4Cerenkov processes emit gensteps that
+# eic-opticks propagates on the GPU. Hits land in the GPUPhotonHits TTree
+# created by the plugin's UserEventAction.
+#
+# Requires environment from setup_env.sh:
+#   PLUGIN_LIB, EXTRAPHYSICS, OPTICKS_INTEGRATION_MODE, OPTICKS_MAX_SLOT,
+#   CSGOptiX__ptxpath, OPTICKS_OUT_FOLD.
+
+/run/verbose 1
+/edep/update
+/run/initialize
+
+# Load plugin user-action factories (must come after /run/initialize).
+/edep/actions/loadUserRunAction   $(PLUGIN_LIB) CreateUserRunAction   unspecified
+/edep/actions/loadUserEventAction $(PLUGIN_LIB) CreateUserEventAction unspecified
+/edep/actions/loadUserStepAction  $(PLUGIN_LIB) CreateUserStepAction  unspecified
+
+# Keep optical photons killed on CPU — GPU handles all transport.
+/process/optical/scintillation/setStackPhotons false
+/process/optical/cerenkov/setStackPhotons false
+
+# Primary at detector centre, fired along the long (+x) axis.
+/gps/particle e-
+/gps/energy 1 MeV
+/gps/position 0 0 0 mm
+/gps/direction 1 0 0

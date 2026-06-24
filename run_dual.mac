@@ -1,0 +1,45 @@
+# run_dual.mac — DEBUG: edep-sim + eic-opticks GPU plugin AND CPU optical
+#                tracking in ONE run (benchmark geom).
+#
+# With EDEP_SIMPHONY_DUAL=1 (exported by run.sh) the plugin installs stock
+# G4Scintillation (photon stacking ON) alongside the genstep emitter, and
+# leaves KillOpticalPhotons=false. The CPU therefore generates + tracks real
+# optical photons to the SurfaceSD (→ Event.PhotonDetectors) while the GPU
+# propagates gensteps (→ GPUPhotonHits). Both trees land in the SAME ROOT file
+# (dual.root) so the two light simulations can be compared per event.
+#
+# CAVEAT: scintillation is sampled twice per step (CPU Poisson vs genstep), so
+# the CPU/GPU per-event comparison is statistical, not photon-for-photon.
+#
+# Requires environment from setup_env.sh (PLUGIN_LIB, OPTICKS_*, etc.).
+
+/run/verbose 1
+
+# Disable ALL trajectory saving (photon + primary). The dual-hits comparison
+# only needs the detected-hit trees (PhotonDetectors / GPUPhotonHits); skipping
+# trajectories keeps dual.root small and the run fast over many events.
+/edep/db/set/savePhotonTraj false
+/edep/db/set/saveAllPrimTraj false
+
+/edep/update
+/run/initialize
+
+# Load plugin user-action factories (must come after /run/initialize).
+/edep/actions/loadUserRunAction   $(PLUGIN_LIB) CreateUserRunAction   unspecified
+/edep/actions/loadUserEventAction $(PLUGIN_LIB) CreateUserEventAction unspecified
+/edep/actions/loadUserStepAction  $(PLUGIN_LIB) CreateUserStepAction  unspecified
+
+# Stack scintillation photons on CPU (the plugin's stock G4Scintillation also
+# sets this internally in DUAL mode; declaring it here is intent + safety).
+# Cerenkov stays off to match the scintillation-only comparison.
+/process/optical/scintillation/setStackPhotons true
+/process/optical/cerenkov/setStackPhotons false
+
+# Fixed RNG seed so the dual run is reproducible.
+/random/setSeeds 12345 67890
+
+# Primary at detector centre, fired along the long (+x) axis.
+/gps/particle e-
+/gps/energy 1 MeV
+/gps/position 0 0 0 mm
+/gps/direction 1 0 0

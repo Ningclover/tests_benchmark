@@ -1,0 +1,47 @@
+# run_dual_traj.mac — DUAL (CPU edep-sim + GPU eic-opticks) optical transport of
+#                      the scintillation light from a SINGLE 1 MeV electron, with
+#                      FULL per-photon trajectory + fate recording on BOTH sides
+#                      (same DebugHeavy treatment as the pure-photon test, but the
+#                      photons come from real scintillation instead of injection).
+#
+# CPU : edep-sim tracks every scintillation photon to the SurfaceSD; the plugin's
+#       step + track user-actions fill CPUPhotonSteps (full path) and
+#       CPUPhotonTracks (fate). Geant4 Trajectories branch also saved.
+# GPU : EDEP_SIMPHONY_DEBUGHEAVY=1 puts Opticks in DebugHeavy so ALL photons +
+#       the full bounce-by-bounce record land in GPUPhotonTracks / GPUPhotonSteps
+#       (+ GPUPhotonHits for detected). Size with EDEP_SIMPHONY_MAXSLOT.
+#
+# Driven by `run.sh 1 dualtraj` (DUAL=1 + DEBUGHEAVY=1 + CERENKOV=0 +
+# MAXBOUNCE/MAXSLOT). One 1 MeV e- makes ~8000 photons -> fits in VRAM.
+
+/run/verbose 1
+
+# Save the FULL per-photon trajectory on the CPU side (mirrors GPUPhotonSteps).
+/edep/db/set/savePhotonTraj true
+/edep/db/set/saveAllPrimTraj true
+# Save EVERY charged trajectory (incl. delta-ray secondaries) above 0 MeV so the
+# CHARGE half of the event is fully reconstructed, not just the primary e- line.
+/edep/db/set/saveAllTraj 0 MeV
+
+/edep/update
+/run/initialize
+
+# Load plugin user-action factories (must come after /run/initialize).
+/edep/actions/loadUserRunAction   $(PLUGIN_LIB) CreateUserRunAction   unspecified
+/edep/actions/loadUserEventAction $(PLUGIN_LIB) CreateUserEventAction unspecified
+/edep/actions/loadUserStepAction  $(PLUGIN_LIB) CreateUserStepAction  unspecified
+# CPU photon-fate recorder (fills CPUPhotonTracks).
+/edep/actions/loadUserTrackAction $(PLUGIN_LIB) CreateUserTrackAction unspecified
+
+# Stack scintillation photons on CPU; Cerenkov off (scintillation-only).
+/process/optical/scintillation/setStackPhotons true
+/process/optical/cerenkov/setStackPhotons false
+
+# Fixed RNG seed so the run is reproducible.
+/random/setSeeds 12345 67890
+
+# Single 1 MeV electron from the detector centre, along +x.
+/gps/particle e-
+/gps/energy 1 MeV
+/gps/position 0 0 0 mm
+/gps/direction 1 0 0

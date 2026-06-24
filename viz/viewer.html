@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dual CPU/GPU Event Display — benchmark LArTPC</title>
+<style>
+  :root { --bg:#0b0e14; --panel:#141a24; --panel2:#1c2430; --line:#2a3342;
+          --txt:#dfe6f0; --dim:#8b97a8; --accent:#4da3ff; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--txt);
+              font:13px/1.45 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;
+              overflow:hidden; }
+  #cv { position:fixed; inset:0; display:block; cursor:grab; }
+  #cv:active { cursor:grabbing; }
+  #panel { position:fixed; top:12px; left:12px; width:268px; max-height:calc(100% - 24px);
+           overflow-y:auto; background:rgba(20,26,36,.92); border:1px solid var(--line);
+           border-radius:10px; padding:14px; backdrop-filter:blur(6px); }
+  h1 { font-size:14px; margin:0 0 2px; letter-spacing:.2px; }
+  .sub { color:var(--dim); font-size:11px; margin-bottom:12px; }
+  .grp { border-top:1px solid var(--line); padding:10px 0 4px; }
+  .grp:first-of-type { border-top:none; }
+  .lbl { font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--dim);
+         margin-bottom:7px; }
+  label.row { display:flex; align-items:center; gap:8px; padding:3px 0; cursor:pointer;
+              user-select:none; }
+  label.row:hover { color:#fff; }
+  input[type=checkbox] { accent-color:var(--accent); width:15px; height:15px; }
+  .sw { width:11px; height:11px; border-radius:2px; flex:0 0 auto; }
+  .seg { display:flex; gap:0; margin:4px 0 10px; border:1px solid var(--line);
+         border-radius:7px; overflow:hidden; }
+  .seg button { flex:1; background:var(--panel2); color:var(--dim); border:none;
+                padding:7px 0; cursor:pointer; font-size:12px; }
+  .seg button.on { background:var(--accent); color:#04101f; font-weight:600; }
+  .sliderrow { display:flex; align-items:center; gap:8px; }
+  input[type=range] { flex:1; accent-color:var(--accent); }
+  .pct { width:46px; text-align:right; font-variant-numeric:tabular-nums; color:#fff; }
+  button.act { width:100%; margin-top:9px; background:var(--panel2); color:var(--txt);
+               border:1px solid var(--line); border-radius:7px; padding:8px; cursor:pointer; }
+  button.act:hover { border-color:var(--accent); color:#fff; }
+  #stats { margin-top:10px; font-size:11px; color:var(--dim); line-height:1.7; }
+  #stats b { color:var(--txt); font-weight:600; }
+  #legend { position:fixed; top:12px; right:12px; background:rgba(20,26,36,.92);
+            border:1px solid var(--line); border-radius:8px; padding:9px 12px; font-size:11px;
+            backdrop-filter:blur(6px); }
+  #legend .li { display:flex; align-items:center; gap:7px; padding:1px 0; }
+  #hud { position:fixed; bottom:12px; right:12px; color:var(--dim); font-size:11px;
+         text-align:right; line-height:1.6; }
+  #drop { position:fixed; inset:0; display:none; align-items:center; justify-content:center;
+          background:rgba(11,14,20,.85); z-index:20; flex-direction:column; gap:14px; }
+  #drop.show { display:flex; }
+  #drop .box { border:2px dashed var(--accent); border-radius:14px; padding:48px 64px;
+               text-align:center; }
+  #err { color:#ff6b6b; font-size:12px; margin-top:8px; }
+  .mini { color:var(--dim); font-size:10.5px; margin-top:4px; }
+  kbd { background:var(--panel2); border:1px solid var(--line); border-radius:4px;
+        padding:0 5px; font-size:10.5px; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div id="panel">
+  <h1>Dual CPU / GPU Event Display</h1>
+  <div class="sub" id="srcline">benchmark LArTPC · 1 MeV e⁻</div>
+
+  <div class="grp">
+    <div class="lbl">Light source</div>
+    <div class="seg" id="seg-src">
+      <button data-src="cpu" class="on">CPU (edep-sim)</button>
+      <button data-src="gpu">GPU (opticks)</button>
+    </div>
+    <label class="row"><input type="checkbox" id="ck-light" checked>
+      <span class="sw" style="background:#ffd24d"></span> show light (photons)</label>
+    <div class="lbl">Light shown</div>
+    <div class="seg" id="seg-mode">
+      <button data-mode="pct" class="on">percent</button>
+      <button data-mode="count">fixed #</button>
+    </div>
+    <div class="sliderrow" id="row-pct">
+      <input type="range" id="pct" min="0" max="100" step="0.5" value="1">
+      <span class="pct" id="pctv">1%</span>
+    </div>
+    <div class="sliderrow" id="row-count" style="display:none">
+      <input type="range" id="cnt" min="0" max="500" step="1" value="50">
+      <span class="pct" id="cntv">50</span>
+    </div>
+    <button class="act" id="reroll">🎲 Re-roll random light</button>
+    <label class="row" style="margin-top:8px"><input type="checkbox" id="ck-detonly"> only detected photons</label>
+    <label class="row"><input type="checkbox" id="ck-incldet" checked>
+      <span class="sw" style="background:#ffd24d"></span> always include detected</label>
+    <div class="mini" id="lightcount"></div>
+  </div>
+
+  <div class="grp">
+    <div class="lbl">Charge</div>
+    <label class="row"><input type="checkbox" id="ck-charge" checked>
+      <span class="sw" style="background:#ff3b30"></span> charged tracks</label>
+    <label class="row"><input type="checkbox" id="ck-seg" checked>
+      <span class="sw" style="background:#ffae42"></span> dE/dx segments</label>
+  </div>
+
+  <div class="grp">
+    <div class="lbl">Geometry</div>
+    <div class="seg" id="seg-geomstyle">
+      <button data-style="wire" class="on">wireframe</button>
+      <button data-style="solid">planes</button>
+      <button data-style="both">both</button>
+    </div>
+    <div class="sliderrow" id="row-geomalpha" style="display:none">
+      <span style="color:var(--dim);font-size:11px">opacity</span>
+      <input type="range" id="geomalpha" min="2" max="40" step="1" value="10">
+    </div>
+    <div id="geo-toggles"></div>
+    <label class="row" style="margin-top:4px"><input type="checkbox" id="ck-axes" checked>
+      <span class="sw" style="background:#888"></span> axes</label>
+  </div>
+
+  <div class="grp">
+    <div class="lbl">View</div>
+    <div class="seg" id="seg-proj">
+      <button data-proj="persp" class="on">perspective</button>
+      <button data-proj="ortho">orthographic</button>
+    </div>
+    <div class="lbl">Projection view (orthographic)</div>
+    <div class="seg" id="seg-axis">
+      <button data-axis="xy">XY</button>
+      <button data-axis="xz">XZ</button>
+      <button data-axis="yz">YZ</button>
+    </div>
+    <label class="row"><input type="checkbox" id="ck-spin"> auto-rotate</label>
+    <button class="act" id="focus">🔍 Focus on vertex (charge)</button>
+    <button class="act" id="reset">Reset camera</button>
+    <button class="act" id="loadbtn">Load a JSON file…</button>
+    <input type="file" id="file" accept=".json,.gz" style="display:none">
+    <div id="stats"></div>
+  </div>
+</div>
+
+<div id="legend"></div>
+<div id="hud">
+  drag = orbit · wheel = zoom · right-drag/shift = pan · <b>double-click = zoom to point</b><br>
+  <span id="fps"></span>
+</div>
+
+<div id="drop"><div class="box">
+  <div style="font-size:16px">Drop <b>event_view.json</b> (or .json.gz) here</div>
+  <div class="mini">or use “Load a JSON file…” in the panel</div>
+  <div id="err"></div>
+</div></div>
+
+<!-- tiny inflate (raw DEFLATE/zlib/gzip) so .json.gz works from file:// — public-domain tinf-style -->
+<script>
+/* Minimal gzip/zlib inflate (DEFLATE). Compact implementation sufficient for
+   our gzip JSON. Returns a Uint8Array. */
+function inflateRaw(data){
+ // tinf-derived puff: handles raw deflate stream starting at `pos` bits.
+ let bitbuf=0,bitcnt=0,pos=0;
+ function getbit(){ if(bitcnt===0){bitbuf=data[pos++];bitcnt=8;} const b=bitbuf&1; bitbuf>>=1; bitcnt--; return b;}
+ function getbits(n){let v=0;for(let i=0;i<n;i++)v|=getbit()<<i;return v;}
+ function buildTree(lengths,off,num){
+   const counts=new Array(16).fill(0); for(let i=0;i<num;i++)counts[lengths[off+i]]++;
+   counts[0]=0; const offs=new Array(16).fill(0);
+   for(let i=1;i<16;i++)offs[i]=offs[i-1]+counts[i-1];
+   const tree={counts,symbols:new Array(num)};
+   for(let i=0;i<num;i++) if(lengths[off+i]) tree.symbols[offs[lengths[off+i]]++]=i;
+   return tree;
+ }
+ function decodeSym(tree){
+   let code=0,first=0,index=0;
+   for(let len=1;len<=15;len++){ code|=getbit();
+     const count=tree.counts[len];
+     if(code-first<count) return tree.symbols[index+(code-first)];
+     index+=count; first+=count; first<<=1; code<<=1; }
+   return -1;
+ }
+ const out=[];
+ const lenbase=[3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258];
+ const lenext=[0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
+ const distbase=[1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577];
+ const distext=[0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
+ let last;
+ do{
+   last=getbit(); const type=getbits(2);
+   if(type===0){ // stored
+     if(bitcnt){bitbuf=0;bitcnt=0;}
+     const len=data[pos]|(data[pos+1]<<8); pos+=4;
+     for(let i=0;i<len;i++)out.push(data[pos++]);
+   } else {
+     let lt,dt;
+     if(type===1){
+       const ll=new Array(288); for(let i=0;i<144;i++)ll[i]=8; for(let i=144;i<256;i++)ll[i]=9;
+       for(let i=256;i<280;i++)ll[i]=7; for(let i=280;i<288;i++)ll[i]=8;
+       lt=buildTree(ll,0,288); const dl=new Array(30).fill(5); dt=buildTree(dl,0,30);
+     } else {
+       const hlit=getbits(5)+257,hdist=getbits(5)+1,hclen=getbits(4)+4;
+       const ord=[16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];
+       const cl=new Array(19).fill(0); for(let i=0;i<hclen;i++)cl[ord[i]]=getbits(3);
+       const clt=buildTree(cl,0,19); const lengths=new Array(hlit+hdist).fill(0); let n=0;
+       while(n<hlit+hdist){ const s=decodeSym(clt);
+         if(s<16)lengths[n++]=s;
+         else if(s===16){let r=getbits(2)+3;const p=lengths[n-1];while(r--)lengths[n++]=p;}
+         else if(s===17){let r=getbits(3)+3;while(r--)lengths[n++]=0;}
+         else {let r=getbits(7)+11;while(r--)lengths[n++]=0;}
+       }
+       lt=buildTree(lengths,0,hlit); dt=buildTree(lengths,hlit,hdist);
+     }
+     for(;;){ const sym=decodeSym(lt);
+       if(sym===256)break;
+       if(sym<256)out.push(sym);
+       else { const s=sym-257; const length=lenbase[s]+getbits(lenext[s]);
+         const ds=decodeSym(dt); const dist=distbase[ds]+getbits(distext[ds]);
+         let from=out.length-dist; for(let i=0;i<length;i++)out.push(out[from+i]); }
+     }
+   }
+ } while(!last);
+ return new Uint8Array(out);
+}
+function gunzip(buf){
+ const d=new Uint8Array(buf);
+ if(d[0]===0x1f&&d[1]===0x8b){ // gzip
+   let p=10; const flg=d[3];
+   if(flg&4){const xl=d[p]|(d[p+1]<<8);p+=2+xl;}
+   if(flg&8){while(d[p++]);} if(flg&16){while(d[p++]);} if(flg&2)p+=2;
+   return inflateRaw(d.subarray(p));
+ }
+ if((d[0]&0x0f)===8){ return inflateRaw(d.subarray(2)); } // zlib
+ return d; // already plain
+}
+</script>
+
+<script>
+/* ============================ tiny vec/mat math ============================ */
+function m4mul(a,b){const o=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++){let s=0;for(let k=0;k<4;k++)s+=a[k*4+r]*b[c*4+k];o[c*4+r]=s;}return o;}
+function perspective(fov,asp,n,f){const t=1/Math.tan(fov/2);const o=new Float32Array(16);
+ o[0]=t/asp;o[5]=t;o[10]=(f+n)/(n-f);o[11]=-1;o[14]=2*f*n/(n-f);return o;}
+// orthographic projection: no perspective foreshortening -> axis-aligned views
+// render as a true rectangular prism (a "pure cube"). half = view half-height.
+function ortho(half,asp,n,f){const o=new Float32Array(16);
+ const r=half*asp, t=half;
+ o[0]=1/r; o[5]=1/t; o[10]=-2/(f-n); o[14]=-(f+n)/(f-n); o[15]=1; return o;}
+function lookAt(e,c,up){
+ const z=norm(sub(e,c)),x=norm(cross(up,z)),y=cross(z,x);
+ return new Float32Array([x[0],y[0],z[0],0, x[1],y[1],z[1],0, x[2],y[2],z[2],0,
+   -dot(x,e),-dot(y,e),-dot(z,e),1]);}
+function sub(a,b){return[a[0]-b[0],a[1]-b[1],a[2]-b[2]];}
+function add(a,b){return[a[0]+b[0],a[1]+b[1],a[2]+b[2]];}
+function scl(a,s){return[a[0]*s,a[1]*s,a[2]*s];}
+function dot(a,b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];}
+function cross(a,b){return[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];}
+function norm(a){const l=Math.hypot(a[0],a[1],a[2])||1;return[a[0]/l,a[1]/l,a[2]/l];}
+
+/* ============================== WebGL setup ================================ */
+const cv=document.getElementById('cv');
+let gl=cv.getContext('webgl',{antialias:true,alpha:false,depth:true,preserveDrawingBuffer:false})
+     ||cv.getContext('experimental-webgl');
+function fatal(msg){
+ const d=document.getElementById('drop'); d.classList.add('show');
+ document.getElementById('err').textContent=msg;
+ console.error(msg);
+}
+if(!gl){fatal('WebGL not available in this browser.');}
+const VS=`attribute vec3 p; attribute vec3 col; uniform mat4 mvp;
+ varying vec3 vc; void main(){ gl_Position=mvp*vec4(p,1.0); vc=col; }`;
+const FS=`precision mediump float; varying vec3 vc; uniform float alpha;
+ void main(){ gl_FragColor=vec4(vc,alpha); }`;
+function sh(t,s){const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);
+ if(!gl.getShaderParameter(o,gl.COMPILE_STATUS)){fatal('shader: '+gl.getShaderInfoLog(o));throw gl.getShaderInfoLog(o);}return o;}
+const prog=gl.createProgram();
+gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));
+gl.linkProgram(prog);
+if(!gl.getProgramParameter(prog,gl.LINK_STATUS)){fatal('link: '+gl.getProgramInfoLog(prog));}
+gl.useProgram(prog);
+const aP=gl.getAttribLocation(prog,'p'),aC=gl.getAttribLocation(prog,'col');
+const uMVP=gl.getUniformLocation(prog,'mvp'),uA=gl.getUniformLocation(prog,'alpha');
+gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+gl.disable(gl.DEPTH_TEST);   // wireframes + lines: draw all, no depth occlusion
+gl.lineWidth(1);
+
+/* a reusable line-batch: positions+colors as GL_LINES vertex pairs */
+function makeBatch(){return {pos:[],col:[],vbo:null,cbo:null,n:0,dirty:true};}
+function batchLine(b,pts,rgb){ // polyline -> consecutive segments
+ for(let i=0;i<pts.length-1;i++){
+   b.pos.push(pts[i][0],pts[i][1],pts[i][2], pts[i+1][0],pts[i+1][1],pts[i+1][2]);
+   b.col.push(rgb[0],rgb[1],rgb[2], rgb[0],rgb[1],rgb[2]);
+ }
+}
+function batchSeg(b,a,c,rgb){
+ b.pos.push(a[0],a[1],a[2], c[0],c[1],c[2]);
+ b.col.push(rgb[0],rgb[1],rgb[2], rgb[0],rgb[1],rgb[2]);
+}
+function uploadBatch(b){
+ if(!b.vbo){b.vbo=gl.createBuffer();b.cbo=gl.createBuffer();}
+ gl.bindBuffer(gl.ARRAY_BUFFER,b.vbo);
+ gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(b.pos),gl.STATIC_DRAW);
+ gl.bindBuffer(gl.ARRAY_BUFFER,b.cbo);
+ gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(b.col),gl.STATIC_DRAW);
+ b.n=b.pos.length/3; b.dirty=false;
+}
+function drawBatch(b,alpha,prim){
+ if(b.dirty)uploadBatch(b);   // upload FIRST (sets b.n); else a fresh batch never draws
+ if(!b.n)return;
+ gl.uniform1f(uA,alpha);
+ gl.bindBuffer(gl.ARRAY_BUFFER,b.vbo);gl.enableVertexAttribArray(aP);
+ gl.vertexAttribPointer(aP,3,gl.FLOAT,false,0,0);
+ gl.bindBuffer(gl.ARRAY_BUFFER,b.cbo);gl.enableVertexAttribArray(aC);
+ gl.vertexAttribPointer(aC,3,gl.FLOAT,false,0,0);
+ gl.drawArrays(prim===undefined?gl.LINES:prim,0,b.n);
+}
+// add the 6 quad faces of an axis-aligned box as flat translucent PLANES (each
+// face a 2-triangle quad). A small per-face brightness shade makes the 6 planes
+// read as distinct flat panels rather than merging into one solid block.
+function batchBoxFaces(b,box,rgb){
+ const x0=box.cx-box.hx,x1=box.cx+box.hx,y0=box.cy-box.hy,y1=box.cy+box.hy,z0=box.cz-box.hz,z1=box.cz+box.hz;
+ const C=[[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]];
+ const F=[[0,1,2,3],[4,5,6,7],[0,1,5,4],[2,3,7,6],[1,2,6,5],[0,3,7,4]]; // -z,+z,-y,+y,+x,-x
+ const shade=[0.78,0.86,0.92,1.0,0.84,0.74];  // per-face tint so planes are distinct
+ F.forEach((q,fi)=>{ const s=shade[fi];
+   const c=[rgb[0]*s,rgb[1]*s,rgb[2]*s];
+   const t=[q[0],q[1],q[2], q[0],q[2],q[3]];
+   for(const vi of t){ const p=C[vi];
+     b.pos.push(p[0],p[1],p[2]); b.col.push(c[0],c[1],c[2]); } });
+}
+function hex2rgb(h){h=h.replace('#','');return[parseInt(h.substr(0,2),16)/255,
+ parseInt(h.substr(2,2),16)/255,parseInt(h.substr(4,2),16)/255];}
+
+/* ============================ scene / data state =========================== */
+let DATA=null, center=[0,0,0], scaleWorld=1;
+const batches={geom:{}, axes:makeBatch(), charge:makeBatch(), seg:makeBatch(),
+               light:makeBatch()};
+let geomColors={
+ 'G4_lAr':'#3a4a63','logicWorld':'#1f2733','Silicon':'#2e6f6f',
+ 'pTP':'#7a4fb0','bluewlsacrylic':'#3d6fd0','acrylicMcMaster':'#3d6fd0'};
+function geomColorFor(box){
+ const n=box.name.toLowerCase();
+ if(n.includes('world'))return '#3a4a63';
+ if(n.includes('shell'))return '#3fd4c6';      // detector shell (bright teal)
+ if(n.includes('tpb'))  return '#5a8cff';       // TPB/WLS acrylic (blue)
+ if(n.includes('ptp'))  return '#c07ff0';       // pTP (purple)
+ if(n.includes('lar')||n.includes('active'))return '#7d92c4'; // active LAr
+ return '#889';
+}
+
+/* camera */
+let cam={theta:0.9,phi:1.0,dist:20000,target:[0,0,0]};
+let projMode='persp';   // 'persp' | 'ortho'
+function camEye(){
+ const r=cam.dist, st=Math.sin(cam.phi), ct=Math.cos(cam.phi);
+ return add(cam.target,[r*st*Math.cos(cam.theta),r*ct,r*st*Math.sin(cam.theta)]);}
+
+/* build geometry box wireframe */
+function boxEdges(b){
+ const x0=b.cx-b.hx,x1=b.cx+b.hx,y0=b.cy-b.hy,y1=b.cy+b.hy,z0=b.cz-b.hz,z1=b.cz+b.hz;
+ const c=[[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]];
+ const E=[[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+ return {c,E};
+}
+
+/* ============================ random light sampling ======================== */
+let rngState=12345;
+function rnd(){ rngState=(rngState*1664525+1013904223)>>>0; return rngState/4294967296; }
+let lightSrc='cpu', lightPct=1, lightCount=50, lightMode='pct',
+    detOnly=false, inclDet=true, shownIdx=[];
+function resampleLight(){
+ if(!DATA)return;
+ const arr=DATA.light[lightSrc];
+ const pool=[]; for(let i=0;i<arr.length;i++){ if(detOnly && !arr[i].detected)continue; pool.push(i); }
+ shownIdx=[];
+ if(lightMode==='count'){
+   // show exactly N randomly-selected photons. If "always include detected" is
+   // on, detected photons are added first (up to N), then the rest fill from
+   // random non-detected — so the total shown is N (capped by pool size).
+   const N=Math.min(lightCount,pool.length);
+   const picked=new Set();
+   if(inclDet){ for(const i of pool){ if(picked.size>=N)break; if(arr[i].detected)picked.add(i); } }
+   // random fill from the remaining pool (Fisher–Yates partial shuffle)
+   const rest=pool.filter(i=>!picked.has(i));
+   for(let k=rest.length-1;k>0;k--){const j=Math.floor(rnd()*(k+1));[rest[k],rest[j]]=[rest[j],rest[k]];}
+   for(const i of rest){ if(picked.size>=N)break; picked.add(i); }
+   shownIdx=[...picked];
+ } else {
+   const frac=lightPct/100;
+   for(const i of pool){
+     const t=arr[i];
+     if(inclDet && t.detected){ shownIdx.push(i); continue; }  // always keep hits
+     if(rnd()<frac) shownIdx.push(i);
+   }
+ }
+ rebuildLightBatch();
+ updateLightCount(pool.length);
+}
+function lightColor(t){
+ if(t.detected) return [1.0,0.85,0.25];         // detected optical photon: bright gold
+ if(t.wls)      return [0.55,0.78,1.0];          // WLS-shifted but lost: bright cyan-blue
+ return [0.55,0.62,0.78];                        // un-shifted, lost: light slate
+}
+function rebuildLightBatch(){
+ const b=batches.light; b.pos=[];b.col=[];b.dirty=true;
+ const arr=DATA.light[lightSrc];
+ for(const i of shownIdx) batchLine(b, arr[i].pts, lightColor(arr[i]));
+}
+
+/* ============================ load + build ================================= */
+function buildScene(){
+ // world center + scale
+ let mx=[1e9,1e9,1e9],Mx=[-1e9,-1e9,-1e9];
+ for(const g of DATA.geometry){
+   mx=[Math.min(mx[0],g.cx-g.hx),Math.min(mx[1],g.cy-g.hy),Math.min(mx[2],g.cz-g.hz)];
+   Mx=[Math.max(Mx[0],g.cx+g.hx),Math.max(Mx[1],g.cy+g.hy),Math.max(Mx[2],g.cz+g.hz)];
+ }
+ center=[(mx[0]+Mx[0])/2,(mx[1]+Mx[1])/2,(mx[2]+Mx[2])/2];
+ cam.target=center.slice();
+ cam.dist=Math.hypot(Mx[0]-mx[0],Mx[1]-mx[1],Mx[2]-mx[2])*0.8;
+ camHome={...cam,target:center.slice()};
+
+ // geometry batches (one per box, individually toggleable)
+ batches.geom={}; batches.geomFace={};
+ const togDiv=document.getElementById('geo-toggles'); togDiv.innerHTML='';
+ DATA.geometry.forEach((g,i)=>{
+   const b=makeBatch(); const col=hex2rgb(geomColorFor(g));
+   const {c,E}=boxEdges(g);
+   for(const [a,d] of E) batchSeg(b,c[a],c[d],col);
+   batches.geom[g.name]=b;
+   // parallel filled-faces batch (translucent solid mode)
+   const fb=makeBatch(); batchBoxFaces(fb,g,col); batches.geomFace[g.name]=fb;
+   const id='geo_'+i;
+   const lbl=document.createElement('label'); lbl.className='row';
+   lbl.innerHTML=`<input type="checkbox" id="${id}" ${g.name.toLowerCase().includes('world')?'':'checked'}>
+     <span class="sw" style="background:${geomColorFor(g)}"></span>
+     ${prettyGeo(g)}`;
+   togDiv.appendChild(lbl);
+   const cb=lbl.querySelector('input'); b.visible=cb.checked; fb.visible=cb.checked;
+   cb.onchange=()=>{b.visible=cb.checked; fb.visible=cb.checked;};
+ });
+ // draw order for translucent faces: outermost (largest volume) first
+ geomOrder=DATA.geometry.slice().sort((a,b)=>(b.hx*b.hy*b.hz)-(a.hx*a.hy*a.hz)).map(g=>g.name);
+
+ // axes
+ {const b=batches.axes;b.pos=[];b.col=[];b.dirty=true;const L=cam.dist*0.5;
+  batchSeg(b,center,add(center,[L,0,0]),[1,.3,.3]);
+  batchSeg(b,center,add(center,[0,L,0]),[.3,1,.3]);
+  batchSeg(b,center,add(center,[0,0,L]),[.4,.5,1]);}
+
+ // charge bounding box + centre (for the Focus-vertex button: the e- track is
+ // only ~mm-cm, invisible against the 60 m detector unless we zoom right in).
+ {let mn=[1e9,1e9,1e9],mx=[-1e9,-1e9,-1e9];
+  for(const t of DATA.charge.tracks) for(const p of t.pts){
+    for(let k=0;k<3;k++){mn[k]=Math.min(mn[k],p[k]);mx[k]=Math.max(mx[k],p[k]);}}
+  if(mn[0]>1e8){mn=[-50,-50,-50];mx=[50,50,50];}
+  chargeBox={ c:[(mn[0]+mx[0])/2,(mn[1]+mx[1])/2,(mn[2]+mx[2])/2],
+              span:Math.max(20,Math.hypot(mx[0]-mn[0],mx[1]-mn[1],mx[2]-mn[2])) }; }
+
+ // charge tracks
+ {const b=batches.charge;b.pos=[];b.col=[];b.dirty=true;
+  for(const t of DATA.charge.tracks) batchLine(b,t.pts,hex2rgb(t.color));
+  // a vertex marker (3D cross) sized to the charge extent so the interaction
+  // point is locatable; white so it reads against any track colour.
+  const m=Math.max(8,chargeBox.span*0.25), v=DATA.charge.primary||{x:0,y:0,z:0};
+  const o=[v.x,v.y,v.z];
+  batchSeg(b,add(o,[-m,0,0]),add(o,[m,0,0]),[1,1,1]);
+  batchSeg(b,add(o,[0,-m,0]),add(o,[0,m,0]),[1,1,1]);
+  batchSeg(b,add(o,[0,0,-m]),add(o,[0,0,m]),[1,1,1]);}
+ // dE/dx segments (drawn as short orange segments, brightness ~ edep)
+ {const b=batches.seg;b.pos=[];b.col=[];b.dirty=true;
+  for(const s of DATA.charge.segments){const w=Math.min(1,0.4+s.edep*2);
+    batchSeg(b,s.start,s.stop,[1.0,0.68*w,0.18*w]);}}
+
+ // light
+ resampleLight();
+ buildLegend();
+ updateStats();
+ document.getElementById('srcline').textContent =
+   (DATA.meta&&DATA.meta.primary)? 'benchmark LArTPC · '+DATA.meta.primary : 'event';
+}
+let camHome=null, chargeBox=null, lastMVP=null;
+let geomStyle='wire', geomAlpha=0.10, geomOrder=[];
+function prettyGeo(g){
+ const n=g.name.toLowerCase();
+ if(n.includes('world'))return 'World';
+ if(n.includes('shell'))return 'Detector shell';
+ if(n.includes('tpb'))return 'TPB/WLS acrylic';
+ if(n.includes('ptp'))return 'pTP (WLS)';
+ if(n.includes('lar')||n.includes('active'))return 'Active LAr';
+ return g.name;
+}
+
+function buildLegend(){
+ const L=document.getElementById('legend');
+ const rows=[
+   ['#ff3b30','e⁻ / μ⁻ (negative)'],
+   ['#0a84ff','e⁺ / μ⁺ (positive)'],
+   ['#34c759','γ / neutral'],
+   ['#ffd24d','optical photon — detected'],
+   ['#7390f0','optical photon — WLS, lost'],
+   ['#525e80','optical photon — lost'],
+   ['#ffae42','dE/dx (charge)'],
+ ];
+ L.innerHTML='<div style="color:#8b97a8;margin-bottom:5px;font-size:10px;'+
+   'text-transform:uppercase;letter-spacing:.5px">Colours</div>'+
+   rows.map(([c,t])=>`<div class="li"><span class="sw" style="background:${c}"></span>${t}</div>`).join('');
+}
+function updateLightCount(pool){
+ const arr=DATA.light[lightSrc];
+ const det=shownIdx.reduce((a,i)=>a+(arr[i].detected?1:0),0);
+ const detNote = inclDet ? ', incl. all hits' : '';
+ document.getElementById('lightcount').innerHTML=
+  `showing <b style="color:#fff">${shownIdx.length}</b> / ${pool} `+
+  `<span style="color:#ffd24d">(${det} detected${detNote})</span>`;
+}
+function updateStats(){
+ const c=DATA.charge, lc=DATA.light.cpu, lg=DATA.light.gpu;
+ const cd=lc.filter(t=>t.detected).length, gd=lg.filter(t=>t.detected).length;
+ document.getElementById('stats').innerHTML=
+  `<b>charge:</b> ${c.tracks.length} tracks · ${c.segments.length} segs<br>`+
+  `<b>CPU light:</b> ${lc.length} photons, ${cd} detected<br>`+
+  `<b>GPU light:</b> ${lg.length} photons, ${gd} detected`;
+}
+
+/* ============================ render loop ================================== */
+function resize(){const dpr=Math.min(2,window.devicePixelRatio||1);
+ cv.width=innerWidth*dpr;cv.height=innerHeight*dpr;gl.viewport(0,0,cv.width,cv.height);}
+window.addEventListener('resize',resize);resize();
+let spin=false, lastT=performance.now(), fpsAcc=0,fpsN=0;
+function frame(now){
+ const dt=now-lastT;lastT=now; fpsAcc+=dt;fpsN++;
+ if(fpsN>=20){document.getElementById('fps').textContent=(1000/(fpsAcc/fpsN)).toFixed(0)+' fps';fpsAcc=0;fpsN=0;}
+ if(spin)cam.theta+=dt*0.0002;
+ stepFly(now);
+ gl.clearColor(0.043,0.055,0.078,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ if(DATA){
+   const eye=camEye();
+   // pick a stable up vector (avoid gimbal when looking straight along Y)
+   const dir=norm(sub(cam.target,eye));
+   const up = (Math.abs(dir[1])>0.999)? [0,0,1] : [0,1,0];
+   const view=lookAt(eye,cam.target,up);
+   const asp=cv.width/cv.height;
+   const proj = (projMode==='ortho')
+     ? ortho(cam.dist*0.6, asp, -cam.dist*20, cam.dist*20)   // half-height ~ dist
+     : perspective(50*Math.PI/180, asp, cam.dist*0.01, cam.dist*10);
+   const mvp=m4mul(proj,view);
+   lastMVP=mvp;                       // cached for click-to-zoom picking
+   gl.uniformMatrix4fv(uMVP,false,mvp);
+   // geometry — translucent solid faces and/or wireframe edges
+   if(geomStyle==='solid'||geomStyle==='both'){
+     // draw faces outermost-first (back-to-front) so nested translucent boxes blend right
+     for(const k of geomOrder){const fb=batches.geomFace[k];
+       if(fb&&fb.visible)drawBatch(fb,geomAlpha,gl.TRIANGLES);}
+   }
+   if(geomStyle==='wire'||geomStyle==='both'){
+     for(const k in batches.geom){const b=batches.geom[k];if(b.visible)drawBatch(b,0.6);}
+   }
+   if(document.getElementById('ck-axes').checked)drawBatch(batches.axes,0.9);
+   // light (drawn before charge so charge sits on top)
+   if(document.getElementById('ck-light').checked)drawBatch(batches.light,0.55);
+   if(document.getElementById('ck-charge').checked)drawBatch(batches.charge,1.0);
+   if(document.getElementById('ck-seg').checked)drawBatch(batches.seg,1.0);
+ }
+ requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* ============================ interaction ================================== */
+let drag=null;
+cv.addEventListener('mousedown',e=>{drag={x:e.clientX,y:e.clientY,b:e.button,
+ shift:e.shiftKey,th:cam.theta,ph:cam.phi,tg:cam.target.slice()};});
+window.addEventListener('mouseup',()=>drag=null);
+window.addEventListener('mousemove',e=>{
+ if(!drag)return; const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+ if(Math.abs(dx)+Math.abs(dy)>3){ // manual move -> no longer a locked axis view
+   [...document.getElementById('seg-axis').children].forEach(b=>b.classList.remove('on')); }
+ if(drag.b===0&&!drag.shift){ cam.theta=drag.th+dx*0.005; cam.phi=Math.max(0.05,Math.min(Math.PI-0.05,drag.ph+dy*0.005)); }
+ else { // pan
+   const eye=camEye(); const fwd=norm(sub(cam.target,eye));
+   const right=norm(cross(fwd,[0,1,0])); const up=cross(right,fwd);
+   const s=cam.dist*0.0015;
+   cam.target=add(drag.tg, add(scl(right,-dx*s), scl(up,dy*s)));
+ }
+});
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('wheel',e=>{e.preventDefault();
+ cam.dist*=Math.exp(e.deltaY*0.0011); cam.dist=Math.max(20,Math.min(2e6,cam.dist));},{passive:false});
+
+/* ---- double-click anywhere = zoom in to the picked point ----
+   We project every currently-visible vertex to screen space and pick the one
+   nearest the cursor (within a pixel tolerance), then fly the camera target to
+   it and zoom in. Works on geometry, charge, and shown light alike. */
+function projectToScreen(mvp,p){
+ let cx=0,cy=0,cz=0,cw=0;
+ for(let r=0;r<4;r++){const v=mvp[0*4+r]*p[0]+mvp[1*4+r]*p[1]+mvp[2*4+r]*p[2]+mvp[3*4+r];
+   if(r===0)cx=v;else if(r===1)cy=v;else if(r===2)cz=v;else cw=v;}
+ if(cw<=0)return null;                       // behind camera
+ const dpr=Math.min(2,window.devicePixelRatio||1);
+ return { x:(cx/cw*0.5+0.5)*cv.width/dpr, y:(1-(cy/cw*0.5+0.5))*cv.height/dpr,
+          world:p, depth:cz/cw };
+}
+function pickNearest(mx,my){
+ if(!lastMVP||!DATA)return null;
+ let best=null, bestd2=900;   // 30 px tolerance squared
+ const consider=(p)=>{ const s=projectToScreen(lastMVP,p); if(!s)return;
+   const d2=(s.x-mx)*(s.x-mx)+(s.y-my)*(s.y-my);
+   if(d2<bestd2){bestd2=d2;best=p;} };
+ // geometry box corners
+ for(const k in batches.geom){ if(!batches.geom[k].visible)continue;
+   const pos=batches.geom[k].pos; for(let i=0;i<pos.length;i+=3)consider([pos[i],pos[i+1],pos[i+2]]); }
+ // charge vertices
+ if(document.getElementById('ck-charge').checked){const pos=batches.charge.pos;
+   for(let i=0;i<pos.length;i+=3)consider([pos[i],pos[i+1],pos[i+2]]);}
+ // shown light vertices
+ if(document.getElementById('ck-light').checked){const arr=DATA.light[lightSrc];
+   for(const idx of shownIdx) for(const p of arr[idx].pts)consider(p);}
+ return best;
+}
+cv.addEventListener('dblclick',e=>{
+ const r=cv.getBoundingClientRect();
+ const hit=pickNearest(e.clientX-r.left, e.clientY-r.top);
+ if(hit){ flyTo(hit, Math.max(20,cam.dist*0.25)); }
+});
+// smooth camera fly to a target point + distance
+let fly=null;
+function flyTo(target,dist){ fly={t0:performance.now(),dur:450,
+ t1:cam.target.slice(),t2:target.slice(), d1:cam.dist,d2:dist}; }
+function stepFly(now){ if(!fly)return;
+ let u=(now-fly.t0)/fly.dur; if(u>=1){u=1;}
+ const e=u<.5?2*u*u:1-Math.pow(-2*u+2,2)/2;  // ease in-out
+ cam.target=[fly.t1[0]+(fly.t2[0]-fly.t1[0])*e, fly.t1[1]+(fly.t2[1]-fly.t1[1])*e, fly.t1[2]+(fly.t2[2]-fly.t1[2])*e];
+ cam.dist=fly.d1+(fly.d2-fly.d1)*e;
+ if(u>=1)fly=null;
+}
+
+/* controls */
+document.getElementById('seg-src').addEventListener('click',e=>{
+ const btn=e.target.closest('button'); if(!btn)return;
+ [...e.currentTarget.children].forEach(b=>b.classList.remove('on'));
+ btn.classList.add('on'); lightSrc=btn.dataset.src; resampleLight(); });
+const pctEl=document.getElementById('pct'),pctv=document.getElementById('pctv');
+pctEl.addEventListener('input',()=>{lightPct=+pctEl.value;pctv.textContent=lightPct+'%';resampleLight();});
+const cntEl=document.getElementById('cnt'),cntv=document.getElementById('cntv');
+cntEl.addEventListener('input',()=>{lightCount=+cntEl.value;cntv.textContent=lightCount;resampleLight();});
+// percent / fixed-# mode switch
+document.getElementById('seg-mode').addEventListener('click',e=>{
+ const btn=e.target.closest('button'); if(!btn)return;
+ [...e.currentTarget.children].forEach(b=>b.classList.remove('on'));
+ btn.classList.add('on'); lightMode=btn.dataset.mode;
+ document.getElementById('row-pct').style.display   = lightMode==='pct'  ?'flex':'none';
+ document.getElementById('row-count').style.display = lightMode==='count'?'flex':'none';
+ resampleLight(); });
+document.getElementById('reroll').onclick=()=>{rngState=(rngState*16807+ (Date.now()&0xffff))>>>0; resampleLight();};
+document.getElementById('ck-detonly').onchange=e=>{detOnly=e.target.checked;resampleLight();};
+document.getElementById('ck-incldet').onchange=e=>{inclDet=e.target.checked;resampleLight();};
+document.getElementById('ck-light').onchange=e=>{
+ const on=e.target.checked;
+ ['pct','cnt','reroll','ck-detonly','ck-incldet'].forEach(id=>{document.getElementById(id).disabled=!on;});
+};
+document.getElementById('ck-spin').onchange=e=>{spin=e.target.checked;};
+// geometry render style: wireframe / solid faces / both
+document.getElementById('seg-geomstyle').addEventListener('click',e=>{
+ const btn=e.target.closest('button'); if(!btn)return;
+ [...e.currentTarget.children].forEach(b=>b.classList.remove('on'));
+ btn.classList.add('on'); geomStyle=btn.dataset.style;
+ document.getElementById('row-geomalpha').style.display =
+   (geomStyle==='solid'||geomStyle==='both')?'flex':'none'; });
+document.getElementById('geomalpha').addEventListener('input',e=>{geomAlpha=+e.target.value/100;});
+// projection mode: perspective vs orthographic
+document.getElementById('seg-proj').addEventListener('click',e=>{
+ const btn=e.target.closest('button'); if(!btn)return;
+ [...e.currentTarget.children].forEach(b=>b.classList.remove('on'));
+ btn.classList.add('on'); projMode=btn.dataset.proj; });
+function setProj(mode){ projMode=mode;
+ [...document.getElementById('seg-proj').children].forEach(b=>
+   b.classList.toggle('on', b.dataset.proj===mode)); }
+// pure axis-aligned orthographic projections (XY / XZ / YZ)
+document.getElementById('seg-axis').addEventListener('click',e=>{
+ const btn=e.target.closest('button'); if(!btn)return;
+ [...e.currentTarget.children].forEach(b=>b.classList.remove('on'));
+ btn.classList.add('on');
+ fly=null; spin=false; document.getElementById('ck-spin').checked=false;
+ setProj('ortho');                       // axis views only make sense orthographic
+ const ax=btn.dataset.axis;
+ // place the camera exactly on the +axis looking at the centre
+ if(ax==='xy'){ cam.phi=Math.PI/2; cam.theta=Math.PI/2; }   // look down -Z: see X(right) Y(up)
+ else if(ax==='xz'){ cam.phi=0.0001; cam.theta=Math.PI/2; } // look down -Y: see X Z
+ else if(ax==='yz'){ cam.phi=Math.PI/2; cam.theta=0.0; }    // look down -X: see Z Y
+});
+document.getElementById('reset').onclick=()=>{ if(camHome){fly=null;cam.theta=0.9;cam.phi=1.0;cam.dist=camHome.dist;cam.target=center.slice();} };
+document.getElementById('focus').onclick=()=>{ if(chargeBox){
+ flyTo(chargeBox.c, Math.max(40,chargeBox.span*3.0)); } };
+document.getElementById('loadbtn').onclick=()=>document.getElementById('file').click();
+document.getElementById('file').onchange=e=>{const f=e.target.files[0];if(f)loadFile(f);};
+
+/* drag-drop */
+const dropEl=document.getElementById('drop');
+window.addEventListener('dragover',e=>{e.preventDefault();dropEl.classList.add('show');});
+window.addEventListener('dragleave',e=>{if(e.clientX===0&&e.clientY===0)dropEl.classList.remove('show');});
+window.addEventListener('drop',e=>{e.preventDefault();dropEl.classList.remove('show');
+ const f=e.dataTransfer.files[0]; if(f)loadFile(f);});
+
+function setData(obj){DATA=obj;buildScene();}
+function loadFile(f){
+ const isGz=f.name.endsWith('.gz');
+ const rd=new FileReader();
+ rd.onload=()=>{
+   try{
+     let txt;
+     if(isGz){ txt=new TextDecoder().decode(gunzip(rd.result)); }
+     else { txt=rd.result; }
+     setData(JSON.parse(txt));
+     document.getElementById('err').textContent='';
+   }catch(err){ document.getElementById('err').textContent='Load failed: '+err; console.error(err); }
+ };
+ if(isGz)rd.readAsArrayBuffer(f); else rd.readAsText(f);
+}
+
+/* auto-load event_view.json sitting next to this HTML (works over http; for
+   file:// some browsers block fetch — then use drag-drop / Load button). */
+(function autoload(){
+ fetch('event_view.json').then(r=>{if(!r.ok)throw 0;return r.json();})
+  .then(setData)
+  .catch(()=>fetch('event_view.json.gz').then(r=>{if(!r.ok)throw 0;return r.arrayBuffer();})
+     .then(buf=>setData(JSON.parse(new TextDecoder().decode(gunzip(buf)))))
+     .catch(()=>{dropEl.classList.add('show');
+       document.getElementById('err').textContent=
+        'Auto-load blocked (file://). Drop event_view.json here or use the Load button.';}));
+})();
+</script>
+</body>
+</html>

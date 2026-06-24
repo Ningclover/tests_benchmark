@@ -1,0 +1,36 @@
+# run_photon1.mac — like run_photon.mac but ONE pure 128 nm optical photon per
+#                    event (isotropic from the centre). Used for the
+#                    MaxBounce=1000 vs MaxBounce=32 record-cap comparison after
+#                    raising sseq::SLOTS to 112 (NSEQ=7) so long trajectories
+#                    (up to ~100 recorded points) are actually stored.
+#
+# Driven by `run.sh <N> photon1` with EDEP_SIMPHONY_DUAL=1 +
+# EDEP_SIMPHONY_INPUT_PHOTONS=1 + EDEP_SIMPHONY_MAXBOUNCE / MAXRECORD set by the
+# caller.  128 nm -> E = 1239.84 eV / 128 nm = 9.6863 eV.
+
+/run/verbose 1
+
+/edep/db/set/savePhotonTraj true
+/edep/db/set/saveAllPrimTraj true
+
+/edep/update
+/run/initialize
+
+/edep/actions/loadUserRunAction   $(PLUGIN_LIB) CreateUserRunAction   unspecified
+/edep/actions/loadUserEventAction $(PLUGIN_LIB) CreateUserEventAction unspecified
+/edep/actions/loadUserStepAction  $(PLUGIN_LIB) CreateUserStepAction  unspecified
+/edep/actions/loadUserTrackAction $(PLUGIN_LIB) CreateUserTrackAction unspecified
+
+# Fixed RNG seed so the run is reproducible.
+/random/setSeeds 12345 67890
+
+# ── Primary generator: ONE isotropic 128 nm optical photon from the centre ──
+/generator/kinematics/set gps
+/generator/add
+
+/gps/particle opticalphoton
+/gps/number 1
+/gps/energy 9.6863 eV
+/gps/polarization 1 0 0
+/gps/position 0 0 0 mm
+/gps/ang/type iso

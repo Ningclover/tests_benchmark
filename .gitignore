@@ -1,0 +1,41 @@
+# ── machine-specific config (paths) — keep LOCAL, never commit ──────────────
+config.sh
+
+# ── run outputs / data — never commit ───────────────────────────────────────
+output/
+*.root
+*.log
+
+# Opticks run artifacts that get written into the working dir
+run_meta.txt
+run.npy
+*.npy
+
+# generated geometry (rebuild with: cd benchmark_ggd && python build_geo.py)
+benchmark_ggd/benchmark.gdml
+
+# the viewer payloads are large generated data
+event_view.json
+event_view.json.gz
+
+# ── Python ───────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+.venv/
+venv/
+env/
+
+# ── editor / OS ──────────────────────────────────────────────────────────────
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+\#*\#
+.#*
+
+# ── explicitly TRACK all Geant4 macros (override any *.log-style globs) ───────
+!*.mac

@@ -1,0 +1,31 @@
+# run_cpu.mac — CPU-only edep-sim, real optical photon tracking (benchmark geom)
+#
+# Geant4's G4Scintillation + G4Cerenkov push photons onto the track stack
+# (setStackPhotons true), G4OpBoundaryProcess propagates them, and the
+# SurfaceDetector aux tag on logicShell attaches EDepSim::SurfaceSD to the
+# outer photon-detector shell. Hits land in EDepSimEvents.Event.PhotonDetectors.
+
+/run/verbose 1
+
+# Fully DEACTIVATE the Cerenkov process (not just unstack its photons). This
+# MUST come BEFORE /edep/update — processActivation configures
+# G4OpticalParameters in the PreInit state; issuing it after /edep/update (or
+# after /run/initialize) gives "Illegal application state" and aborts the macro.
+# Deactivating the process removes its step-limiting (G4Cerenkov shortens e-
+# steps via MaxNumPhotonsPerStep/MaxBetaChangePerStep), so the e- is stepped at
+# the SAME coarse granularity as the GPU path, which disables Cerenkov entirely
+# (EDEP_SIMPHONY_CERENKOV=0). Matches tests_larbox.
+/process/optical/processActivation Cerenkov false
+
+/edep/update
+/run/initialize
+
+# Stack + track scintillation photons (edep-sim preamble sets this false).
+# Must come AFTER /run/initialize.
+/process/optical/scintillation/setStackPhotons true
+
+# Primary at detector centre, fired along the long (+x) axis.
+/gps/particle e-
+/gps/energy 1 MeV
+/gps/position 0 0 0 mm
+/gps/direction 1 0 0
