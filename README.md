@@ -25,6 +25,21 @@ output/            all ROOT files, logs, plots, and the viewer JSON
 
 ## 0. One-time setup
 
+First set the machine-specific paths. `run.sh` reads them from `config.sh`,
+which is **git-ignored** — copy the template and point it at your checkout:
+
+```bash
+cp config.example.sh config.sh
+# edit config.sh:  export OPTIC_GPU_ROOT=/your/path/to/optic-gpu
+```
+
+`config.sh` is the only place absolute paths live; everything else
+(`PLUGIN_ENV`, `BASE_ENV`, the GDML, the G4Scintillation override) is derived
+from `OPTIC_GPU_ROOT`. You can also just `export OPTIC_GPU_ROOT=...` in your
+shell instead of creating `config.sh`.
+
+Then load the base environment:
+
 ```bash
 source $OPTIC_GPU_ROOT/.envrc          # base env (ROOT, gegede, edep-sim)
 # the plugin env is sourced automatically by run.sh for GPU modes
